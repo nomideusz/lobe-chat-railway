@@ -36,7 +36,16 @@ Notes and limits:
 
 - Keep `KEY_VAULTS_SECRET` and `AUTH_SECRET` stable: the first encrypts the API keys users store, the second signs sessions.
 - `JWKS_KEY` is generated on first boot into the `/data` volume. Set the variable explicitly if you want to bring your own.
-- Give the `lobehub` service at least 1 GB of RAM; Postgres is happy with 512 MB for small teams.
+- Give the `lobehub` service and Postgres at least 1 GB of RAM each. With 512 MB, Postgres ran out of memory and restarted in some of our tests with three people chatting at once. On its first start Postgres reserves a quarter of the memory it sees for `shared_buffers` and keeps that value, so if you lower its memory limit later, lower the value first (`ALTER SYSTEM SET shared_buffers = '256MB';` for 1 GB) and restart it.
+- Upgrading to 2.3.12:
+  - **File links.** Anyone who has a file's `/f/...` link can open the file without signing in. New files get long random links, but files uploaded earlier keep their old, guessable ones. Delete sensitive files and upload them again; the old link stops working when the file is deleted.
+  - **MCP clients** that connect to your LobeHub must use `/mcp`; the old `/api/v1/mcp` address is gone.
+  - **Large installs.** The first boot adds indexes to the `message_plugins` table (stored tool results), and LobeHub is offline while they build: about 35 seconds per GB in our test. If that table is larger than about 5 GB, build them beforehand while LobeHub keeps running, one statement at a time (if one fails, drop that index before you try again):
+
+    ```sql
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS message_plugins_user_id_with_files_idx ON message_plugins USING btree (user_id) WHERE state ? 'images' OR state ? 'fileId';
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS message_plugins_workspace_id_with_files_idx ON message_plugins USING btree (workspace_id) WHERE state ? 'images' OR state ? 'fileId';
+    ```
 - Upgrading from 2.3.6 or earlier: MCP servers you added as plugins are kept, but from 2.3.7 they are edited as connectors. In the Skills settings, click **Upgrade** on each legacy MCP entry; its connection and credentials carry over. If an upgrade fails, the old entry stays and you can add the server again as a custom connector. The 2.3.7 database migrations rewrite the `topics` table once on the first boot, so large installs should upgrade at a quiet time.
 - Template updates move the `lobehub` service only; the `postgres` service keeps the ParadeDB image it was deployed with. To take a newer ParadeDB 0.27.x, change the `postgres` service's image tag (this template pins `paradedb/paradedb:0.27.2-pg17`), deploy, then run `ALTER EXTENSION pg_search UPDATE;` in the database. Search works before that statement too; it only records the new extension version.
 - Full-text search uses `pg_search` inside Postgres; no Elasticsearch needed. Redis and SearXNG are optional upstream extras and not included; add `REDIS_URL` / `SEARXNG_URL` if you deploy them.
